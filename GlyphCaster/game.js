@@ -22,8 +22,10 @@ function defaultSave() {
     unlockedSpells: [...STARTER_SPELLS],
     completedEncounters: {}, // encId -> { stars }
     spellMastery: {},        // spellId -> count
+    recalledSpells: {},      // spellId -> count recalled in Recollection mode
     sandboxMode: false,
-    trialClears: 0
+    trialClears: 0,
+    recollectionClears: 0
   };
 }
 
@@ -99,7 +101,7 @@ function getStars(count) {
 // BATTLE & SPELLCASTING FLOW
 // ============================================================================
 function startEncounter(chId, encId) {
-  if (chId !== 'trial' && !isEncounterUnlocked(encId)) {
+  if (chId !== 'trial' && chId !== 'recollection' && !isEncounterUnlocked(encId)) {
     ArcaneSFX.wrongRune();
     return;
   }
@@ -107,6 +109,7 @@ function startEncounter(chId, encId) {
 
   let waveQueue = [];
   let isTrial = false;
+  let isRecollection = false;
   let chapterColor = '#38bdf8';
 
   if (chId === 'trial') {
@@ -134,6 +137,28 @@ function startEncounter(chId, encId) {
         isTrial: true
       };
     });
+  } else if (chId === 'recollection') {
+    isRecollection = true;
+    chapterColor = '#d4af37';
+    const unlockedIds = getUnlockedSpellIds();
+    const sorted = [...unlockedIds].sort((a, b) => {
+      const ra = (App.save.recalledSpells && App.save.recalledSpells[a]) || 0;
+      const rb = (App.save.recalledSpells && App.save.recalledSpells[b]) || 0;
+      return (ra - rb) + (Math.random() * 1.6 - 0.8);
+    });
+    const picks = sorted.slice(0, Math.min(5, sorted.length));
+    waveQueue = picks.map((spId, idx) => {
+      const sp = getSpellById(spId);
+      return {
+        id: 'recall-' + spId + '-' + idx,
+        enemy: `Lost Glyph #${idx + 1}: ${sp.name}`,
+        icon: '🕯️',
+        prompt: `Recall & draw <strong>${sp.name}</strong> from memory!<br><span class="recall-fn">Function: ${sp.meaning}</span>`,
+        targetSpell: spId,
+        unlocks: [],
+        isRecollection: true
+      };
+    });
   } else {
     const ch = CHAPTERS.find(c => c.id === chId);
     const enc = ch.encounters.find(e => e.id === encId);
@@ -144,23 +169,34 @@ function startEncounter(chId, encId) {
   App.battle = {
     chId,
     isTrial,
+    isRecollection,
     chapterColor,
     waveQueue,
     waveIdx: 0,
     hp: 100,
     mistakes: 0,
     usedTrace: false,
+    clueRevealed: false,
+    persistentGuide: false,
+    usedHint: false,
     finished: false,
     newlyUnlocked: [],
+    recalledInRun: [],
     lastCast: null,
     log: [
-      { type: 'info', text: 'Draw the needed diagram component rune on the Arcane Slate, then click Cast Rune!' }
+      {
+        type: 'info',
+        text: isRecollection
+          ? 'Recollection Mode: Your glyphs are erased! Use the Name & Function to draw each rune purely from memory.'
+          : 'Draw the needed diagram component rune on the Arcane Slate, then click Cast Rune!'
+      }
     ]
   };
   App.strokes = [];
   App.liveMatches = [];
   App.showTraceUntil = 0;
   App.view = 'battle';
+  ArcaneSFX.setMode(isRecollection ? 'recollection' : 'normal');
   render();
 }
 
@@ -186,8 +222,37 @@ function undoStroke() {
   updateResonanceUI();
 }
 
+function onHintDragStart(e, kind) {
+  e.dataTransfer.setData('text/plain', kind);
+  e.dataTransfer.effectAllowed = 'copy';
+}
+
+function applyHintCard(kind) {
+  const b = App.battle;
+  const wave = getCurrentWave();
+  if (!b || !wave || b.finished || !b.isRecollection) return;
+  const targetSpell = getSpellById(wave.targetSpell);
+  ArcaneSFX.blip();
+  b.usedHint = true;
+
+  if (kind === 'clue') {
+    b.clueRevealed = true;
+    b.log.unshift({ type: 'info', text: `🔍 Hint Card — Shape Clue for ${targetSpell.name}: "${targetSpell.cue}".` });
+  } else if (kind === 'trace') {
+    b.usedTrace = true;
+    App.showTraceUntil = performance.now() + 4000;
+    if (!App.animRaf) App.animRaf = requestAnimationFrame(tickSparks);
+    b.log.unshift({ type: 'info', text: `🕯️ Hint Card — Ghost Trace projected onto the slate for 4 seconds!` });
+  } else if (kind === 'guide') {
+    b.usedTrace = true;
+    b.persistentGuide = true;
+    b.log.unshift({ type: 'info', text: `✨ Hint Card — Full Guide locked onto the slate for ${targetSpell.name}.` });
+  }
+  render();
+}
+
 function showTraceGuide() {
-  if (!App.battle || App.battle.finished) return;
+  if (!App.battle || App.battle.finished || App.battle.isRecollection) return;
   ArcaneSFX.blip();
   App.battle.usedTrace = true;
   App.showTraceUntil = performance.now() + 3500;
@@ -215,31 +280,43 @@ function castDrawnSpell() {
   const matches = RuneRecognizer.recognize(App.strokes, candidates);
   if (!matches.length || matches[0].confidence < 22) {
     ArcaneSFX.fizzle();
-    b.log.unshift({ type: 'warn', text: 'The rune fizzled—shapes were too faint or tangled. Try Clear Slate or Faint Trace!' });
+    b.log.unshift({
+      type: 'warn',
+      text: b.isRecollection
+        ? 'The rune fizzled—draw cleaner lines from memory!'
+        : 'The rune fizzled—shapes were too faint or tangled. Try Clear Slate or Faint Trace!'
+    });
     renderBattleLog();
     return;
   }
 
   const top1 = matches[0];
-  const top2 = matches[1];
   const targetId = wave.targetSpell;
   const targetSpell = getSpellById(targetId);
 
-  const isDirectHit = top1.spell.id === targetId && top1.confidence >= 34;
-  const isCloseSecond = top2 && top2.spell.id === targetId && top2.confidence >= 36 && (top2.loss - top1.loss) < 0.28;
+  const isDirectHit = top1.spell.id === targetId && top1.confidence >= 30;
+  const closeMatch = matches.slice(0, 3).find(
+    m => m.spell.id === targetId && m.confidence >= 30 && (m.loss - top1.loss) < 0.34
+  );
 
-  if (isDirectHit || isCloseSecond) {
+  if (isDirectHit || closeMatch) {
     ArcaneSFX.castHit();
-    const matched = isDirectHit ? top1 : top2;
+    const matched = isDirectHit ? top1 : closeMatch;
     App.save.spellMastery[targetId] = (App.save.spellMastery[targetId] || 0) + 1;
-    const xpGain = b.usedTrace ? 15 : 35;
+    if (b.isRecollection) {
+      App.save.recalledSpells[targetId] = (App.save.recalledSpells[targetId] || 0) + 1;
+      if (!b.recalledInRun.includes(targetId)) b.recalledInRun.push(targetId);
+    }
+    const xpGain = b.isRecollection ? (b.usedHint ? 45 : 70) : (b.usedTrace ? 15 : 35);
     App.save.xp += xpGain;
     saveProgress();
 
     b.lastCast = { spell: targetSpell, confidence: matched.confidence, hit: true };
     b.log.unshift({
       type: 'hit',
-      text: `⚡ CAST ${targetSpell.name.toUpperCase()} (${matched.confidence}% resonance)! ${targetSpell.meaning}`
+      text: b.isRecollection
+        ? `🕯️ RECOLLECTED ${targetSpell.name.toUpperCase()} (${matched.confidence}% resonance)! +${xpGain} Mana XP`
+        : `⚡ CAST ${targetSpell.name.toUpperCase()} (${matched.confidence}% resonance)! ${targetSpell.meaning}`
     });
     triggerStageFX('cast-success');
 
@@ -251,6 +328,9 @@ function castDrawnSpell() {
     if (b.waveIdx + 1 < b.waveQueue.length) {
       b.waveIdx++;
       b.usedTrace = false;
+      b.clueRevealed = false;
+      b.persistentGuide = false;
+      b.usedHint = false;
       render();
     } else {
       completeBattle();
@@ -264,7 +344,9 @@ function castDrawnSpell() {
     b.lastCast = { spell: top1.spell, confidence: top1.confidence, hit: false };
     b.log.unshift({
       type: 'miss',
-      text: `You cast ${top1.spell.name} (${top1.confidence}%), which does "${top1.spell.meaning}" — not what this threat needs! (Hint: ${targetSpell.cue})`
+      text: b.isRecollection
+        ? `Your memory drifted! You drew ${top1.spell.name} (${top1.confidence}% — "${top1.spell.meaning}"), not ${targetSpell.name}.`
+        : `You cast ${top1.spell.name} (${top1.confidence}%), which does "${top1.spell.meaning}" — not what this threat needs! (Hint: ${targetSpell.cue})`
     });
     triggerStageFX('cast-miss');
     App.strokes = [];
@@ -281,7 +363,11 @@ function completeBattle() {
   const stars = b.mistakes === 0 && !b.usedTrace ? 3 : (b.mistakes <= 2 ? 2 : 1);
   const newlyUnlocked = [];
 
-  if (!b.isTrial) {
+  if (b.isRecollection) {
+    App.save.recollectionClears = (App.save.recollectionClears || 0) + 1;
+  } else if (b.isTrial) {
+    App.save.trialClears = (App.save.trialClears || 0) + 1;
+  } else {
     const enc = b.waveQueue[0];
     const prev = App.save.completedEncounters[enc.id]?.stars || 0;
     App.save.completedEncounters[enc.id] = { stars: Math.max(prev, stars) };
@@ -291,12 +377,10 @@ function completeBattle() {
         newlyUnlocked.push(spId);
       }
     });
-  } else {
-    App.save.trialClears = (App.save.trialClears || 0) + 1;
   }
 
   b.newlyUnlocked = newlyUnlocked;
-  App.save.xp += stars * 30;
+  App.save.xp += stars * (b.isRecollection ? 50 : 30);
   saveProgress();
   render();
 }
@@ -358,6 +442,24 @@ function attachCanvasHandlers() {
 
   canvas.onpointerup = endStroke;
   canvas.onpointercancel = endStroke;
+
+  // Drag-and-drop Hint Cards onto the drawing board
+  canvas.ondragover = (e) => {
+    if (!App.battle?.isRecollection || App.battle?.finished) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'copy';
+    canvas.classList.add('drop-hover');
+  };
+  canvas.ondragleave = () => {
+    canvas.classList.remove('drop-hover');
+  };
+  canvas.ondrop = (e) => {
+    canvas.classList.remove('drop-hover');
+    if (!App.battle?.isRecollection || App.battle?.finished) return;
+    e.preventDefault();
+    const kind = e.dataTransfer.getData('text/plain');
+    if (kind) applyHintCard(kind);
+  };
 
   drawSlate();
 }
@@ -429,9 +531,10 @@ function drawSlate() {
   }
   ctx.restore();
 
-  // Optional Faint Trace guide
+  // Optional Faint Trace / Persistent Hint Card guide
   const wave = getCurrentWave();
-  if (wave && performance.now() < App.showTraceUntil) {
+  const showGuide = wave && (App.battle?.persistentGuide || performance.now() < App.showTraceUntil);
+  if (showGuide) {
     const sp = getSpellById(wave.targetSpell);
     if (sp) {
       ctx.save();
@@ -556,6 +659,9 @@ function renderMap() {
           <button class="btn-secondary" onclick="startEncounter('trial','trial')">🌀 Arcane Trial</button>
           <button class="btn-secondary" onclick="switchView('grimoire')">📖 Spellbook (${unlockedCount}/${SPELLS.length})</button>
         </div>
+        <button class="btn-recollection" onclick="startEncounter('recollection','recollection')">
+          🕯️ Recollection Mode (Draw from Memory · 2× XP)
+        </button>
         <div class="meter-wrap">
           <div class="meter-row">
             <span>Campaign Mastery: ${cleared}/${all.length} (${pct}%)</span>
@@ -619,12 +725,14 @@ function renderBattle() {
     <div class="battle-nav">
       <button class="btn-ghost" onclick="switchView('map')">← Back to Chapters</button>
       <div class="battle-meta">
-        <span class="wave-pill">${b.isTrial ? `Arcane Trial ${b.waveIdx + 1}/${b.waveQueue.length}` : wave.enemy}</span>
+        <span class="wave-pill">${b.isRecollection ? `🕯️ Recollection ${b.waveIdx + 1}/${b.waveQueue.length}` : b.isTrial ? `Arcane Trial ${b.waveIdx + 1}/${b.waveQueue.length}` : wave.enemy}</span>
       </div>
-      <button class="btn-ghost" onclick="switchView('grimoire')">📖 Spellbook</button>
+      ${b.isRecollection
+        ? `<span class="sealed-pill">🔒 Spellbook Sealed</span>`
+        : `<button class="btn-ghost" onclick="switchView('grimoire')">📖 Spellbook</button>`}
     </div>
 
-    <div id="arena-stage" class="arena-stage">
+    <div id="arena-stage" class="arena-stage ${b.isRecollection ? 'recollection-stage' : ''}">
       <div class="mage-side">
         <div class="bar-head"><span>🧙 Rune Mage</span><span>${b.hp}/100 Ward</span></div>
         <div class="bar-track"><div class="bar-fill mage" style="width:${b.hp}%"></div></div>
@@ -634,11 +742,11 @@ function renderBattle() {
                  <div class="cast-svg">${b.lastCast.spell.svg}</div>
                  <div><small>${b.lastCast.hit ? 'CAST HIT' : 'CAST MISFIRE'}</small><strong>${b.lastCast.spell.name}</strong></div>
                </div>`
-            : `<div class="cast-idle">Draw a component rune below to attack!</div>`}
+            : `<div class="cast-idle">${b.isRecollection ? 'Your glyphs are lost! Draw the shape from memory.' : 'Draw a component rune below to attack!'}</div>`}
         </div>
       </div>
 
-      <div class="threat-side">
+      <div class="threat-side ${b.isRecollection ? 'recall-threat' : ''}">
         <div class="threat-badge">${wave.icon} ${wave.enemy}</div>
         <div class="threat-prompt">${wave.prompt}</div>
       </div>
@@ -654,13 +762,35 @@ function renderBattle() {
           <div class="slate-head">
             <h3>🪄 Arcane Drawing Slate</h3>
             <div class="slate-tools">
-              <button class="tool-btn" onclick="showTraceGuide()" title="Show a faint outline for 3.5s">🕯️ Faint Trace</button>
+              ${b.isRecollection
+                ? `<button class="tool-btn sealed" disabled title="Faint Trace is sealed in Recollection Mode">🔒 Trace Sealed</button>`
+                : `<button class="tool-btn" onclick="showTraceGuide()" title="Show a faint outline for 3.5s">🕯️ Faint Trace</button>`}
               <button class="tool-btn" onclick="undoStroke()">↩ Undo</button>
               <button class="tool-btn" onclick="clearSlate()">🗑 Clear</button>
             </div>
           </div>
 
           <canvas id="rune-canvas" width="420" height="290"></canvas>
+
+          ${b.isRecollection ? `
+            <div class="hint-cards-bar">
+              <div class="hint-bar-label">🃏 Hint Cards — drag onto the slate (or click)</div>
+              <div class="hint-cards-row">
+                <div class="hint-card ${b.clueRevealed ? 'used' : ''}" draggable="true" ondragstart="onHintDragStart(event,'clue')" onclick="applyHintCard('clue')" title="Reveal verbal description of the shape">
+                  <strong>🔍 Shape Clue</strong>
+                  <small>${b.clueRevealed ? getSpellById(wave.targetSpell).cue : 'Drag for word clue'}</small>
+                </div>
+                <div class="hint-card" draggable="true" ondragstart="onHintDragStart(event,'trace')" onclick="applyHintCard('trace')" title="Project faint outline for 4 seconds">
+                  <strong>🕯️ Ghost Trace</strong>
+                  <small>4s faint outline</small>
+                </div>
+                <div class="hint-card ${b.persistentGuide ? 'used' : ''}" draggable="true" ondragstart="onHintDragStart(event,'guide')" onclick="applyHintCard('guide')" title="Lock faint outline on the slate">
+                  <strong>✨ Full Guide</strong>
+                  <small>${b.persistentGuide ? 'Locked on slate' : 'Steady outline'}</small>
+                </div>
+              </div>
+            </div>
+          ` : ''}
 
           <div class="slate-footer">
             <div id="resonance-readout" class="resonance-readout"></div>
@@ -670,17 +800,35 @@ function renderBattle() {
 
         <div class="belt-panel">
           <div class="belt-head">
-            <h3>Unlocked Spell Belt (${unlockedSpells.length}/${SPELLS.length})</h3>
-            <small>Reference shapes you know — draw one on the slate!</small>
+            <h3>${b.isRecollection ? `Lost Grimoire Belt (${b.recalledInRun.length}/${b.waveQueue.length} Recalled)` : `Unlocked Spell Belt (${unlockedSpells.length}/${SPELLS.length})`}</h3>
+            <small>${b.isRecollection ? 'Glyphs are erased — only names & functions remain!' : 'Reference shapes you know — draw one on the slate!'}</small>
           </div>
-          <div class="spell-mini-grid">
-            ${unlockedSpells.map(sp => `
-              <div class="spell-chip" style="--sp-color:${sp.color}" title="${sp.meaning}">
-                <div class="chip-svg">${sp.svg}</div>
-                <div class="chip-name">${sp.name}</div>
-              </div>
-            `).join('')}
-          </div>
+          ${b.isRecollection ? `
+            <div class="lost-belt-list">
+              ${unlockedSpells.map(sp => {
+                const recalled = b.recalledInRun.includes(sp.id);
+                const isTarget = wave.targetSpell === sp.id;
+                return `
+                  <div class="lost-chip ${recalled ? 'recalled' : ''} ${isTarget ? 'active-target' : ''}" style="--sp-color:${sp.color}">
+                    <div class="lost-icon">${recalled ? sp.svg : '?'}</div>
+                    <div class="lost-meta">
+                      <strong>${sp.name} ${recalled ? '<span class="recalled-tag">✓ Recalled</span>' : ''}</strong>
+                      <small>${sp.meaning}</small>
+                    </div>
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          ` : `
+            <div class="spell-mini-grid">
+              ${unlockedSpells.map(sp => `
+                <div class="spell-chip" style="--sp-color:${sp.color}" title="${sp.meaning}">
+                  <div class="chip-svg">${sp.svg}</div>
+                  <div class="chip-name">${sp.name}</div>
+                </div>
+              `).join('')}
+            </div>
+          `}
         </div>
       </div>
     `}
@@ -692,12 +840,34 @@ function renderVictory() {
   const stars = b.mistakes === 0 && !b.usedTrace ? 3 : (b.mistakes <= 2 ? 2 : 1);
   const captured = (b.newlyUnlocked || []).map(id => getSpellById(id)).filter(Boolean);
   const lastTarget = getSpellById(b.waveQueue[b.waveQueue.length - 1].targetSpell);
+  const recalledRunSpells = (b.recalledInRun || []).map(id => getSpellById(id)).filter(Boolean);
 
   return `
     <div class="victory-box">
       <div class="v-stars">${'★'.repeat(stars)}${'☆'.repeat(3 - stars)}</div>
-      <h2>Threat Banished!</h2>
-      <p class="v-note"><strong>${lastTarget.name}:</strong> ${lastTarget.meaning}</p>
+      <h2>${b.isRecollection ? 'Memory Restored!' : 'Threat Banished!'}</h2>
+      <p class="v-note">
+        ${b.isRecollection
+          ? `You recollected <strong>${recalledRunSpells.length}</strong> lost component glyphs purely from their names &amp; functions!`
+          : `<strong>${lastTarget.name}:</strong> ${lastTarget.meaning}`}
+      </p>
+
+      ${b.isRecollection && recalledRunSpells.length ? `
+        <div class="unlock-box">
+          <div class="unlock-title">🕯️ RECOLLECTED GLYPHS</div>
+          <div class="unlock-grid">
+            ${recalledRunSpells.map(sp => `
+              <div class="unlock-card" style="--sp-color:${sp.color}">
+                <div class="unlock-svg">${sp.svg}</div>
+                <div>
+                  <strong>${sp.name}</strong>
+                  <small>${sp.cue}</small>
+                </div>
+              </div>
+            `).join('')}
+          </div>
+        </div>
+      ` : ''}
 
       ${captured.length ? `
         <div class="unlock-box">
@@ -717,9 +887,11 @@ function renderVictory() {
       ` : ''}
 
       <div class="v-actions">
-        ${b.isTrial
-          ? `<button class="btn-arcane" onclick="startEncounter('trial','trial')">🌀 Next Trial Wave</button>`
-          : `<button class="btn-arcane" onclick="goNextEncounter()">Next Threat →</button>`}
+        ${b.isRecollection
+          ? `<button class="btn-recollection" onclick="startEncounter('recollection','recollection')">🕯️ Next Recollection Run</button>`
+          : b.isTrial
+            ? `<button class="btn-arcane" onclick="startEncounter('trial','trial')">🌀 Next Trial Wave</button>`
+            : `<button class="btn-arcane" onclick="goNextEncounter()">Next Threat →</button>`}
         <button class="btn-secondary" onclick="switchView('map')">🗺️ Chapters</button>
         <button class="btn-ghost" onclick="switchView('grimoire')">📖 Spellbook</button>
       </div>
@@ -780,6 +952,9 @@ function renderGrimoire() {
 function switchView(v) {
   ArcaneSFX.blip();
   App.view = v;
+  if (v !== 'battle') {
+    ArcaneSFX.setMode('normal');
+  }
   render();
 }
 

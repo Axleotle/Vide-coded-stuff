@@ -130,7 +130,7 @@ const RuneRecognizer = (() => {
     return total;
   }
 
-  function rasterizeUserStrokes(strokes) {
+  function rasterizeUserStrokes(strokes, stretchX = 1) {
     let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
     for (const st of strokes) {
       for (const p of st) {
@@ -140,8 +140,10 @@ const RuneRecognizer = (() => {
         if (p.y > maxY) maxY = p.y;
       }
     }
-    const w = Math.max(12, maxX - minX);
-    const h = Math.max(12, maxY - minY);
+    const rawW = Math.max(12, maxX - minX);
+    const rawH = Math.max(12, maxY - minY);
+    const w = rawW * stretchX;
+    const h = rawH;
     const maxDim = Math.max(w, h);
     const targetSpan = GRID * 0.78;
     const scale = targetSpan / maxDim;
@@ -154,15 +156,15 @@ const RuneRecognizer = (() => {
     const ctx = c.getContext('2d');
     ctx.clearRect(0, 0, GRID, GRID);
     ctx.strokeStyle = '#ffffff';
-    ctx.lineWidth = 2.6;
+    ctx.lineWidth = 3.2;
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
     for (const st of strokes) {
       if (st.length < 2) continue;
       ctx.beginPath();
-      ctx.moveTo((st[0].x - minX) * scale + offsetX, (st[0].y - minY) * scale + offsetY);
+      ctx.moveTo((st[0].x - minX) * stretchX * scale + offsetX, (st[0].y - minY) * scale + offsetY);
       for (let i = 1; i < st.length; i++) {
-        ctx.lineTo((st[i].x - minX) * scale + offsetX, (st[i].y - minY) * scale + offsetY);
+        ctx.lineTo((st[i].x - minX) * stretchX * scale + offsetX, (st[i].y - minY) * scale + offsetY);
       }
       ctx.stroke();
     }
@@ -179,8 +181,25 @@ const RuneRecognizer = (() => {
     return {
       points,
       distGrid: computeDistanceGrid(mask),
-      aspect: w / h
+      aspect: rawW / rawH
     };
+  }
+
+  function scoreVariant(user, tpl, stretchPenalty) {
+    let fwd = 0;
+    for (let i = 0; i < user.points.length; i++) {
+      fwd += tpl.distGrid[user.points[i]];
+    }
+    fwd /= user.points.length;
+
+    let bwd = 0;
+    for (let i = 0; i < tpl.points.length; i++) {
+      bwd += user.distGrid[tpl.points[i]];
+    }
+    bwd /= tpl.points.length;
+
+    const aspectDiff = Math.abs(Math.log((user.aspect || 1) / (tpl.aspect || 1)));
+    return 0.50 * fwd + 0.50 * bwd + aspectDiff * 0.55 + stretchPenalty;
   }
 
   function recognize(strokes, candidateIds = null) {
@@ -189,8 +208,13 @@ const RuneRecognizer = (() => {
       return [];
     }
 
-    const user = rasterizeUserStrokes(strokes);
-    if (!user.points.length) return [];
+    const variants = [
+      { user: rasterizeUserStrokes(strokes, 1.0), pen: 0 },
+      { user: rasterizeUserStrokes(strokes, 0.82), pen: 0.14 },
+      { user: rasterizeUserStrokes(strokes, 1.22), pen: 0.14 }
+    ].filter(v => v.user.points.length > 0);
+
+    if (!variants.length) return [];
 
     const pool = candidateIds
       ? SPELLS.filter(s => candidateIds.includes(s.id))
@@ -198,23 +222,14 @@ const RuneRecognizer = (() => {
 
     const results = pool.map(sp => {
       const tpl = templates[sp.id];
-      let fwd = 0;
-      for (let i = 0; i < user.points.length; i++) {
-        fwd += tpl.distGrid[user.points[i]];
+      let bestLoss = Infinity;
+      for (const v of variants) {
+        const l = scoreVariant(v.user, tpl, v.pen);
+        if (l < bestLoss) bestLoss = l;
       }
-      fwd /= user.points.length;
+      const confidence = Math.max(1, Math.min(99, Math.round(100 * Math.exp(-bestLoss * 0.21))));
 
-      let bwd = 0;
-      for (let i = 0; i < tpl.points.length; i++) {
-        bwd += user.distGrid[tpl.points[i]];
-      }
-      bwd /= tpl.points.length;
-
-      const aspectDiff = Math.abs(Math.log((user.aspect || 1) / (tpl.aspect || 1)));
-      const loss = 0.52 * fwd + 0.48 * bwd + aspectDiff * 0.9;
-      const confidence = Math.max(1, Math.min(99, Math.round(100 * Math.exp(-loss * 0.25))));
-
-      return { spell: sp, loss, confidence };
+      return { spell: sp, loss: bestLoss, confidence };
     });
 
     results.sort((a, b) => a.loss - b.loss);

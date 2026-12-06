@@ -3,10 +3,16 @@
 // ============================================================================
 
 const ArcaneSFX = (() => {
-  const bgm = new Audio('Zoltraak.mp3');
-  bgm.loop = true;
-  bgm.volume = 0.25;
+  const tracks = {
+    normal: new Audio('Zoltraak.mp3'),
+    recollection: new Audio('Recollection.mp3') // Drop your Recollection BGM here (or rename)
+  };
+  Object.values(tracks).forEach(t => {
+    t.loop = true;
+    t.volume = 0.25;
+  });
 
+  let currentMode = 'normal';
   let ctx = null;
   let muted = false;
 
@@ -40,14 +46,33 @@ const ArcaneSFX = (() => {
   return {
     isMuted: () => muted,
     startBgm() {
-      if (!muted && bgm.paused) {
-        bgm.play().catch(() => {});
+      const t = tracks[currentMode];
+      if (!muted && t && t.paused) {
+        t.play().catch(() => {});
+      }
+    },
+    setMode(mode) {
+      const nextMode = tracks[mode] ? mode : 'normal';
+      if (nextMode !== currentMode) {
+        const prev = tracks[currentMode];
+        if (prev) {
+          prev.pause();
+          prev.currentTime = 0;
+        }
+        currentMode = nextMode;
+      }
+      const next = tracks[currentMode];
+      if (!muted && next && next.paused) {
+        next.play().catch(() => {});
       }
     },
     toggleMute: () => {
       muted = !muted;
-      if (muted) bgm.pause();
-      else bgm.play().catch(() => {});
+      const t = tracks[currentMode];
+      if (t) {
+        if (muted) t.pause();
+        else t.play().catch(() => {});
+      }
       return muted;
     },
     blip() { note(540, 0.05, 'triangle', 0.05); },
