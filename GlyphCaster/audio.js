@@ -3,6 +3,10 @@
 // ============================================================================
 
 const ArcaneSFX = (() => {
+  const bgm = new Audio('Zoltraak.mp3');
+  bgm.loop = true;
+  bgm.volume = 0.25;
+
   let ctx = null;
   let muted = false;
 
@@ -35,7 +39,17 @@ const ArcaneSFX = (() => {
 
   return {
     isMuted: () => muted,
-    toggleMute: () => { muted = !muted; return muted; },
+    startBgm() {
+      if (!muted && bgm.paused) {
+        bgm.play().catch(() => {});
+      }
+    },
+    toggleMute: () => {
+      muted = !muted;
+      if (muted) bgm.pause();
+      else bgm.play().catch(() => {});
+      return muted;
+    },
     blip() { note(540, 0.05, 'triangle', 0.05); },
     castHit() {
       note(440, 0.08, 'triangle', 0.07, 0);

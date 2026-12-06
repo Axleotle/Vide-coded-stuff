@@ -4,6 +4,9 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>GlyphCaster: Runes of Flow</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700;800&family=Plus+Jakarta+Sans:wght@400;600;700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="styles.css" />
   <script defer src="spells.js"></script>
   <script defer src="recognizer.js"></script>
@@ -11,9 +14,21 @@
   <script defer src="game.js"></script>
 </head>
 <body>
+  <div class="astral-backdrop" aria-hidden="true">
+    <svg class="astral-circle" viewBox="0 0 400 400">
+      <circle cx="200" cy="200" r="188" fill="none" stroke="currentColor" stroke-width="1.2" stroke-dasharray="6 6"/>
+      <circle cx="200" cy="200" r="172" fill="none" stroke="currentColor" stroke-width="1.5"/>
+      <circle cx="200" cy="200" r="136" fill="none" stroke="currentColor" stroke-width="1" stroke-dasharray="3 5"/>
+      <polygon points="200,28 322,78 372,200 322,322 200,372 78,322 28,200 78,78" fill="none" stroke="currentColor" stroke-width="1"/>
+      <polygon points="200,48 352,288 48,288" fill="none" stroke="currentColor" stroke-width="0.9"/>
+      <polygon points="200,352 48,112 352,112" fill="none" stroke="currentColor" stroke-width="0.9"/>
+      <circle cx="200" cy="200" r="76" fill="none" stroke="currentColor" stroke-width="1.2"/>
+    </svg>
+  </div>
+
   <header class="hud-bar">
     <div class="brand" onclick="switchView('map')">
-      <span class="brand-sigil">✦</span>
+      <span class="brand-sigil">۞</span>
       <div>
         <div class="brand-title">GLYPHCASTER</div>
         <div class="brand-sub">Runes of Flow &amp; Signal</div>

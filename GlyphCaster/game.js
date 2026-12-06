@@ -396,13 +396,37 @@ function drawSlate() {
 
   ctx.clearRect(0, 0, w, h);
 
-  // Subtle arcane circle watermark
+  // Etched arcane magic circle watermark
   ctx.save();
-  ctx.strokeStyle = 'rgba(56, 189, 248, 0.09)';
-  ctx.lineWidth = 1.5;
-  ctx.beginPath();
-  ctx.arc(w / 2, h / 2, Math.min(w, h) * 0.41, 0, Math.PI * 2);
-  ctx.stroke();
+  const cx = w / 2, cy = h / 2, R = Math.min(w, h) * 0.43;
+  ctx.strokeStyle = 'rgba(212, 175, 55, 0.16)';
+  ctx.lineWidth = 1.2;
+  ctx.beginPath(); ctx.arc(cx, cy, R, 0, Math.PI * 2); ctx.stroke();
+  ctx.setLineDash([4, 5]);
+  ctx.beginPath(); ctx.arc(cx, cy, R * 0.86, 0, Math.PI * 2); ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.strokeStyle = 'rgba(167, 139, 250, 0.13)';
+  ctx.beginPath(); ctx.arc(cx, cy, R * 0.56, 0, Math.PI * 2); ctx.stroke();
+
+  // 12 radial rune ticks + 2 overlapping arcane triangles
+  for (let i = 0; i < 12; i++) {
+    const a = (i / 12) * Math.PI * 2;
+    ctx.beginPath();
+    ctx.moveTo(cx + Math.cos(a) * R * 0.86, cy + Math.sin(a) * R * 0.86);
+    ctx.lineTo(cx + Math.cos(a) * R, cy + Math.sin(a) * R);
+    ctx.stroke();
+  }
+  for (let offset of [0, Math.PI / 3]) {
+    ctx.beginPath();
+    for (let k = 0; k < 3; k++) {
+      const a = offset + (k / 3) * Math.PI * 2 - Math.PI / 2;
+      const px = cx + Math.cos(a) * R * 0.84;
+      const py = cy + Math.sin(a) * R * 0.84;
+      if (k === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+    ctx.stroke();
+  }
   ctx.restore();
 
   // Optional Faint Trace guide
@@ -763,6 +787,8 @@ function toggleMute() {
   ArcaneSFX.toggleMute();
   renderHUD();
 }
+
+window.addEventListener('pointerdown', () => ArcaneSFX.startBgm(), { once: true });
 
 function toggleSandbox() {
   ArcaneSFX.blip();
