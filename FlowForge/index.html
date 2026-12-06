@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FlowForge: Architects of Signal</title>
+  <link rel="stylesheet" href="styles.css" />
+  <script defer src="data.js"></script>
+  <script defer src="audio.js"></script>
+  <script defer src="engine.js"></script>
+</head>
+<body>
+  <header class="hud-bar">
+    <div class="brand" onclick="switchView('map')">
+      <span class="brand-logo">◈</span>
+      <div>
+        <div class="brand-name">FLOWFORGE</div>
+        <div class="brand-sub">Architects of Signal</div>
+      </div>
+    </div>
+
+    <div class="hud-stats">
+      <span id="hud-rank" class="hud-pill rank">Lv.1 Junior Systems Cadet</span>
+      <span id="hud-xp" class="hud-pill xp">0 XP</span>
+      <span id="hud-progress" class="hud-pill">0/20 Crises</span>
+      <span id="hud-dex" class="hud-pill">0/16 Diagrams · 0/30 Shapes</span>
+    </div>
+
+    <div class="hud-controls">
+      <button id="btn-silhouette" class="hud-btn" onclick="toggleSilhouette()">🏷️ Shape Labels: ON</button>
+      <button id="btn-mute" class="hud-btn" onclick="toggleMute()">🔊 Sound On</button>
+      <button class="hud-btn danger-ghost" onclick="resetProgress()" title="Reset Save">↺</button>
+    </div>
+  </header>
+
+  <main id="app-main" class="app-main"></main>
+</body>
+</html>

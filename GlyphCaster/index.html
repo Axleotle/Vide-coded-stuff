@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>GlyphCaster: Runes of Flow</title>
+  <link rel="stylesheet" href="styles.css" />
+  <script defer src="spells.js"></script>
+  <script defer src="recognizer.js"></script>
+  <script defer src="audio.js"></script>
+  <script defer src="game.js"></script>
+</head>
+<body>
+  <header class="hud-bar">
+    <div class="brand" onclick="switchView('map')">
+      <span class="brand-sigil">✦</span>
+      <div>
+        <div class="brand-title">GLYPHCASTER</div>
+        <div class="brand-sub">Runes of Flow &amp; Signal</div>
+      </div>
+    </div>
+
+    <div class="hud-pills">
+      <span id="hud-rank" class="pill rank">Lv.1 Novice Rune Initiate</span>
+      <span id="hud-xp" class="pill xp">0 Mana XP</span>
+      <span id="hud-spells" class="pill">2/30 Runes</span>
+      <span id="hud-progress" class="pill">0/30 Sealed</span>
+    </div>
+
+    <div class="hud-actions">
+      <button id="btn-mute" class="hud-btn" onclick="toggleMute()">🔊 Arcane SFX</button>
+      <button class="hud-btn danger" onclick="resetSave()" title="Reset Save">↺</button>
+    </div>
+  </header>
+
+  <main id="app-main" class="app-main"></main>
+</body>
+</html>
