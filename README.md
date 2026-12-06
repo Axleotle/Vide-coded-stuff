@@ -1,5 +1,5 @@
 # **HOW TO RUN**
-Just click on the index.html
+Just click on the index.html file
 
 ### **FlowForge**
 Gotta catch 'em all reviewer for CEDD diagrams (less helpful compared to just reviewing)
